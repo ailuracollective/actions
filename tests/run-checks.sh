@@ -9,6 +9,7 @@ set -uo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 STUBS="$ROOT/tests/stubs"
 chmod +x "$STUBS/gh" "$STUBS/jq" "$STUBS/curl" 2>/dev/null
+original_path=$PATH
 export PATH="$STUBS:$PATH"
 
 passed=0
@@ -1553,5 +1554,10 @@ for script in "${all_scripts[@]}"; do
 done
 
 # ===============================================================================================
+if PATH="$original_path" bash "$ROOT/tests/preflight.sh"; then
+  ok "read-only PR preflight"
+else
+  bad "read-only PR preflight" "passing fixture checks" "preflight tests failed"
+fi
 printf '\n%s passed, %s failed\n' "$passed" "$failed"
 [ "$failed" -eq 0 ]
