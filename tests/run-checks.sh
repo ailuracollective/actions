@@ -8,7 +8,7 @@ set -uo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 STUBS="$ROOT/tests/stubs"
-chmod +x "$STUBS/gh" "$STUBS/jq" "$STUBS/curl" 2>/dev/null
+chmod +x "$STUBS/gh" "$STUBS/jq" "$STUBS/curl" "$STUBS/rust-code-analysis-cli" 2>/dev/null
 original_path=$PATH
 export PATH="$STUBS:$PATH"
 
@@ -80,6 +80,18 @@ setup() {
   unset GITHUB_RUN_ID GITHUB_REPOSITORY GITHUB_SERVER_URL
   unset GH_STUB_COMMENTS_DIR GH_STUB_COMMENT_API GH_STUB_COMMENT_CAPTURE GH_STUB_COMMENT_PER_PAGE
   unset GH_STUB_LOGIN GH_STUB_LOGIN_API
+  unset RCA_STUB_FAIL RCA_STUB_ERROR RCA_STUB_EXIT RCA_STUB_NO_OUTPUT RCA_STUB_FILES RCA_STUB_FILE_PREFIX
+  unset RCA_STUB_COGNITIVE RCA_STUB_CYCLOMATIC RCA_STUB_SLOC RCA_STUB_MI RCA_STUB_EXTRA_JSON RCA_STUB_STDOUT
+  export INPUT_PATHS='crates'
+  export INPUT_EXCLUDES='**/target/**'
+  export INPUT_COGNITIVE_THRESHOLD='150'
+  export INPUT_CYCLOMATIC_THRESHOLD='200'
+  export INPUT_SLOC_THRESHOLD='900'
+  export INPUT_MAINTAINABILITY_THRESHOLD='-40'
+  export INPUT_OUTPUT_DIR='target/rust-code-analysis'
+  export INPUT_THRESHOLDS=''
+  export INPUT_ENABLE_CACHE='true'
+  unset CACHE_HIT CACHE_DIR
 }
 
 # A canned Linear GraphQL response for the given label names.
@@ -106,6 +118,9 @@ run_check() { # <check> — echoes combined output, returns the script's exit co
   # dropping a file in its own directory.
   local name=$1 path
   path=$(find "$ROOT" -name "$name.sh" -not -path '*/.git/*' -not -path '*/.atl/*' -not -path "$ROOT/odd/*" -print -quit)
+  if [ -z "$path" ] && [ -f "$ROOT/$name/analysis.sh" ]; then
+    path="$ROOT/$name/analysis.sh"
+  fi
   if [ -z "$path" ]; then
     printf 'no script named %s.sh exists anywhere in the repository\n' "$name"
     return 127
@@ -1213,8 +1228,11 @@ assert d.get('description'), 'no description'
 assert d.get('author'), 'no author'
 assert d['runs']['using'] == 'composite', d['runs'].get('using')
 for s in steps:
-    assert s.get('run'), 'a step has no run'
-    assert s.get('shell') == 'bash', 'a step does not declare shell: bash'
+    if s.get('uses'):
+        assert not s.get('run'), 'a uses step must not also declare run'
+    else:
+        assert s.get('run'), 'a step has no run and no uses'
+        assert s.get('shell') == 'bash', 'a step does not declare shell: bash'
 print(len(d.get('inputs', {})), len(steps))
 " 2>&1); then
       ok "parses: $manifest ($detail inputs, steps)"
@@ -1534,6 +1552,100 @@ print('|'.join(problems))
 ")
   assert_eq 'every action satisfies the Marketplace metadata rules' '' "$mkt"
 
+
+# ===============================================================================================
+group 'rust-code-analysis'
+# ===============================================================================================
+# The harness runs the real script against a stubbed rust-code-analysis-cli on PATH.
+# Each case builds a tiny workspace with .rs files so the preflight behaves like a checked-out repo.
+
+setup_rust_workspace() {
+  WORKSPACE="$RUNNER_TEMP/workspace"
+  mkdir -p "$WORKSPACE/crates/src"
+  cat > "$WORKSPACE/crates/src/lib.rs" <<'RS'
+pub fn hello() -> &'static str { "hi" }
+RS
+  export INPUT_PATHS="$WORKSPACE/crates"
+  export INPUT_OUTPUT_DIR="$RUNNER_TEMP/out"
+}
+
+setup; setup_rust_workspace; export GITHUB_EVENT_NAME=push
+run_check rust-code-analysis >/dev/null
+assert_eq 'skips when the event is not pull_request' skip "$(status_of rust-code-analysis)"
+
+setup; setup_rust_workspace; export INPUT_PATHS="$RUNNER_TEMP/does-not-exist"
+out=$(run_check rust-code-analysis)
+assert_eq 'fails when a configured path does not exist' fail "$(status_of rust-code-analysis)"
+assert_contains 'names the missing path' 'does-not-exist' "$out"
+
+setup; export WORKSPACE="$RUNNER_TEMP/workspace"; mkdir -p "$WORKSPACE/crates"
+export INPUT_PATHS="$WORKSPACE/crates"; export INPUT_OUTPUT_DIR="$RUNNER_TEMP/out"
+out=$(run_check rust-code-analysis)
+assert_eq 'skips when no Rust source files are found' skip "$(status_of rust-code-analysis)"
+assert_contains 'explains the skip' 'No Rust source files' "$(cat "$RESULTS_DIR/rust-code-analysis.msg")"
+
+setup; setup_rust_workspace; export RCA_STUB_FAIL=1; export RCA_STUB_ERROR='boom detail'
+out=$(run_check rust-code-analysis)
+assert_eq 'fails when rust-code-analysis-cli fails' fail "$(status_of rust-code-analysis)"
+assert_contains 'captures cli output tail' 'boom detail' "$(cat "$RESULTS_DIR/rust-code-analysis.msg")"
+
+setup; setup_rust_workspace; export RCA_STUB_NO_OUTPUT=1
+out=$(run_check rust-code-analysis)
+assert_eq 'fails when no JSON metrics are produced' fail "$(status_of rust-code-analysis)"
+assert_contains 'reports missing metrics output' 'No metrics JSON files were produced' "$(cat "$RESULTS_DIR/rust-code-analysis.msg")"
+
+setup; setup_rust_workspace; export RCA_STUB_FILES=0; export RCA_STUB_EXTRA_JSON='{"metrics":{"cognitive":{"sum":1},"cyclomatic":{"sum":1},"loc":{"sloc":1},"mi":{}}}'
+out=$(run_check rust-code-analysis)
+assert_eq 'skips a missing metric when other configured metrics are present' pass "$(status_of rust-code-analysis)"
+
+setup; setup_rust_workspace; export RCA_STUB_FILES=0; export RCA_STUB_EXTRA_JSON='{"metrics":{"cognitive":{"sum":"oops"},"cyclomatic":{"sum":1},"loc":{"sloc":1},"mi":{"mi_original":100}}}'
+out=$(run_check rust-code-analysis)
+assert_eq 'fails when a present metric is not numeric' fail "$(status_of rust-code-analysis)"
+assert_contains 'names the non-numeric metric' 'cognitive.sum' "$(cat "$RESULTS_DIR/rust-code-analysis.msg")"
+
+setup; setup_rust_workspace; export RCA_STUB_FILES=0; export RCA_STUB_EXTRA_JSON='{"metrics":{"halstead":{"bugs":0.1}}}'
+out=$(run_check rust-code-analysis)
+assert_eq 'fails when no configured metrics are found in any JSON' fail "$(status_of rust-code-analysis)"
+assert_contains 'explains missing configured metrics' 'No configured metrics were found' "$(cat "$RESULTS_DIR/rust-code-analysis.msg")"
+
+setup; setup_rust_workspace; export RCA_STUB_COGNITIVE=999
+out=$(run_check rust-code-analysis)
+assert_eq 'fails when a threshold is exceeded' fail "$(status_of rust-code-analysis)"
+assert_contains 'reports the violation' 'cognitive=999>150' "$(cat "$RESULTS_DIR/rust-code-analysis.msg")"
+
+setup; setup_rust_workspace; export RCA_STUB_FILES=2
+out=$(run_check rust-code-analysis)
+assert_eq 'passes when all thresholds are within limits' pass "$(status_of rust-code-analysis)"
+assert_contains 'reports analysed file count' '2 JSON metric file(s) analysed' "$(cat "$RESULTS_DIR/rust-code-analysis.msg")"
+
+setup; setup_rust_workspace; export INPUT_COGNITIVE_THRESHOLD='nope'
+out=$(run_check rust-code-analysis)
+assert_eq 'fails on a non-numeric threshold' fail "$(status_of rust-code-analysis)"
+assert_contains 'names the invalid threshold' 'cognitive-threshold' "$(cat "$RESULTS_DIR/rust-code-analysis.msg")"
+
+setup; setup_rust_workspace; export INPUT_PATHS="  $WORKSPACE/crates  ,  "
+out=$(run_check rust-code-analysis)
+assert_eq 'accepts trimmed comma/space separated paths' pass "$(status_of rust-code-analysis)"
+
+setup; setup_rust_workspace; export RCA_STUB_FILES=0; export RCA_STUB_EXTRA_JSON='{"metrics":{"cognitive":{"sum":1},"cyclomatic":{"sum":1},"loc":{"sloc":1},"mi":{"mi_original":100},"halstead":{"bugs":9}}}'
+export INPUT_THRESHOLDS='.metrics.halstead.bugs max 2'
+out=$(run_check rust-code-analysis)
+assert_eq 'supports custom metric thresholds (any metric path)' fail "$(status_of rust-code-analysis)"
+assert_contains 'reports the custom metric violation' 'halstead.bugs=9>2' "$(cat "$RESULTS_DIR/rust-code-analysis.msg")"
+
+setup; setup_rust_workspace; export CACHE_HIT=true; export CACHE_DIR="$RUNNER_TEMP/cache"
+out=$(run_check rust-code-analysis)
+assert_eq 'skips when cache hit reports no effective changes' skip "$(status_of rust-code-analysis)"
+assert_contains 'explains cache hit' 'cache hit' "$(cat "$RESULTS_DIR/rust-code-analysis.msg")"
+
+setup; setup_rust_workspace; export CACHE_HIT=true; export INPUT_ENABLE_CACHE=false; export CACHE_DIR="$RUNNER_TEMP/cache"
+out=$(run_check rust-code-analysis)
+assert_eq 'does not skip on cache hit when cache is disabled' pass "$(status_of rust-code-analysis)"
+
+setup; setup_rust_workspace; export CACHE_DIR="$RUNNER_TEMP/cache"
+out=$(run_check rust-code-analysis)
+assert_eq 'passes and writes cache marker' pass "$(status_of rust-code-analysis)"
+assert_eq 'writes cache pass marker' 'pass' "$(cat "$CACHE_DIR/pass")"
 # ===============================================================================================
 group 'syntax of every script'
 # ===============================================================================================

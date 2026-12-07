@@ -145,4 +145,15 @@ if (filter === LINEAR_LABELS_FILTER) {
   process.exit(0);
 }
 
+// Metric extraction used by rust-code-analysis: `.metrics.<group>.<field> // null`
+const METRIC_FILTER = /^\.metrics\.([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*) \/\/ null$/;
+const mMetric = filter.match(METRIC_FILTER);
+if (mMetric) {
+  const obj = JSON.parse(input);
+  const group = obj && obj.metrics && obj.metrics[mMetric[1]];
+  const value = group ? group[mMetric[2]] : undefined;
+  emit(value === undefined ? null : value);
+  process.exit(0);
+}
+
 fail(`unsupported filter: ${filter}`);

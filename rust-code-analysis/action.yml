@@ -27,10 +27,18 @@ inputs:
     description: 'Minimum maintainability index per file.'
     required: false
     default: '-40'
+  thresholds:
+    description: 'Additional metric checks, one per line: <json-path> <max|min> <number> (example: .metrics.halstead.bugs max 2).'
+    required: false
+    default: ''
   output-dir:
     description: 'Directory where the JSON metrics are written.'
     required: false
     default: 'target/rust-code-analysis'
+  enable-cache:
+    description: 'Skip analysis when Rust sources and analysis inputs are unchanged (fingerprint cache hit).'
+    required: false
+    default: 'true'
   enable-status-comment:
     description: 'Keep a single comment on the pull request carrying this action''s current status.'
     required: false
@@ -51,19 +59,58 @@ inputs:
 runs:
   using: 'composite'
   steps:
-    - name: Run code analysis
+    - name: Compute analysis fingerprint
+      id: fingerprint
+      if: ${{ inputs.enable-cache == 'true' }}
       continue-on-error: true
       shell: bash
       env:
-        RESULTS_DIR: ${{ runner.temp }}/prv-results
+        GITHUB_EVENT_NAME: ${{ github.event_name }}
         INPUT_PATHS: ${{ inputs.paths }}
         INPUT_EXCLUDES: ${{ inputs.excludes }}
         INPUT_COGNITIVE_THRESHOLD: ${{ inputs.cognitive-threshold }}
         INPUT_CYCLOMATIC_THRESHOLD: ${{ inputs.cyclomatic-threshold }}
         INPUT_SLOC_THRESHOLD: ${{ inputs.sloc-threshold }}
         INPUT_MAINTAINABILITY_THRESHOLD: ${{ inputs.maintainability-threshold }}
+        INPUT_THRESHOLDS: ${{ inputs.thresholds }}
         INPUT_OUTPUT_DIR: ${{ inputs.output-dir }}
+      run: bash ${{ github.action_path }}/fingerprint.sh
+
+    - name: Restore analysis cache
+      id: cache-restore
+      if: ${{ inputs.enable-cache == 'true' && steps.fingerprint.outputs.key != '' }}
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ runner.temp }}/rust-code-analysis-cache
+        key: ${{ steps.fingerprint.outputs.key }}
+
+    - name: Run code analysis
+      id: analysis
+      continue-on-error: true
+      shell: bash
+      env:
+        RESULTS_DIR: ${{ runner.temp }}/prv-results
+        GITHUB_EVENT_NAME: ${{ github.event_name }}
+        GITHUB_EVENT_ACTION: ${{ github.event.action }}
+        INPUT_PATHS: ${{ inputs.paths }}
+        INPUT_EXCLUDES: ${{ inputs.excludes }}
+        INPUT_COGNITIVE_THRESHOLD: ${{ inputs.cognitive-threshold }}
+        INPUT_CYCLOMATIC_THRESHOLD: ${{ inputs.cyclomatic-threshold }}
+        INPUT_SLOC_THRESHOLD: ${{ inputs.sloc-threshold }}
+        INPUT_MAINTAINABILITY_THRESHOLD: ${{ inputs.maintainability-threshold }}
+        INPUT_THRESHOLDS: ${{ inputs.thresholds }}
+        INPUT_OUTPUT_DIR: ${{ inputs.output-dir }}
+        INPUT_ENABLE_CACHE: ${{ inputs.enable-cache }}
+        CACHE_HIT: ${{ steps.cache-restore.outputs.cache-hit }}
+        CACHE_DIR: ${{ runner.temp }}/rust-code-analysis-cache
       run: bash ${{ github.action_path }}/analysis.sh
+
+    - name: Save analysis cache
+      if: ${{ inputs.enable-cache == 'true' && steps.fingerprint.outputs.key != '' && steps.cache-restore.outputs.cache-hit != 'true' && steps.analysis.outputs.save_cache == 'true' }}
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ runner.temp }}/rust-code-analysis-cache
+        key: ${{ steps.fingerprint.outputs.key }}
 
     - name: Report
       if: always()
@@ -85,5 +132,3 @@ runs:
 branding:
   icon: 'bar-chart-2'
   color: 'blue'
-
-

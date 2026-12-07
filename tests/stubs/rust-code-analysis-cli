@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+out=''
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out=${2:-}; shift 2 ;;
+    -o*) out=${1#-o}; shift ;;
+    -p|-X) shift 2 ;;
+    --pr|-m) shift ;;
+    -O) shift 2 ;;
+    *) shift ;;
+  esac
+done
+
+if [ "${RCA_STUB_FAIL:-0}" = "1" ]; then
+  printf '%s\n' "${RCA_STUB_ERROR:-simulated rust-code-analysis-cli failure}" >&2
+  exit "${RCA_STUB_EXIT:-1}"
+fi
+
+if [ "${RCA_STUB_NO_OUTPUT:-0}" = "1" ]; then
+  exit 0
+fi
+
+mkdir -p "$out"
+count=${RCA_STUB_FILES:-1}
+i=1
+while [ "$i" -le "$count" ]; do
+  name=${RCA_STUB_FILE_PREFIX:-file}${i}.rs.json
+  cat > "$out/$name" <<JSON
+{
+  "name": "$name",
+  "metrics": {
+    "cognitive": {"sum": ${RCA_STUB_COGNITIVE:-1}},
+    "cyclomatic": {"sum": ${RCA_STUB_CYCLOMATIC:-1}},
+    "loc": {"sloc": ${RCA_STUB_SLOC:-1}},
+    "mi": {"mi_original": ${RCA_STUB_MI:-100}}
+  }
+}
+JSON
+  i=$((i + 1))
+done
+
+if [ -n "${RCA_STUB_EXTRA_JSON:-}" ]; then
+  printf '%s\n' "$RCA_STUB_EXTRA_JSON" > "$out/extra.json"
+fi
+
+if [ -n "${RCA_STUB_STDOUT:-}" ]; then
+  printf '%s\n' "$RCA_STUB_STDOUT"
+fi

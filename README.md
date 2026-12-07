@@ -1,7 +1,8 @@
 # ailuracollective/actions
 
-A hub of small GitHub Actions that enforce a contribution policy. Process gates, not CI: they read a
-pull request's metadata and its linked issues, and they never check out or run the code under review.
+A hub of small GitHub Actions that enforce a contribution policy. Most are process gates, not CI: they read a
+pull request's metadata and its linked issues, and they never check out or run the code under review. The Rust
+code analysis action is the exception: it analyses Rust source already present in the workspace and requires a checkout.
 
 ## The actions
 
@@ -13,36 +14,92 @@ pull request's metadata and its linked issues, and they never check out or run t
 | **Pull request template resolver** | Resolves a type's PR template and reports it through outputs, for use in a job of your own | `ailuracollective/actions/pull-request-template@v2` |
 | **Rust code analysis** | Runs rust-code-analysis-cli over configured paths, enforces thresholds, posts a sticky PR comment | `ailuracollective/actions/rust-code-analysis@v2` |
 
-The root `action.yml` is not in that table because it is not an action. It is the index the four are
+The root `action.yml` is not in that table because it is not an action. It is the index the five are
 listed under, and adopting it by mistake fails on purpose: a consumer who writes
-`ailuracollective/actions@v2` gets a failed run naming all four paths above.
+`ailuracollective/actions@v2` gets a failed run naming all five paths above.
 
 They are separate because they answer different questions and need different permissions. Branch
 naming needs no token at all, which is why its [status comment](#the-status-comment) is off by
 default there. The PR policy needs `contents: read` and `pull-requests: read` — both are reads, and
 publishing its status comment is done with a token of its own rather than by widening these. Issue
 triage needs `issues: write` — the only one that writes, and the only one that cannot work on a
-pull request from a fork, because a fork event carries no secrets. A consumer that only wants branch
-naming should not have to grant the others.
+pull request from a fork, because a fork event carries no secrets. Rust code analysis reads local
+workspace files (so the caller must check out code first) and only needs a token if it publishes a
+status comment. A consumer that only wants branch naming should not have to grant the others.
 
 ### One Marketplace listing
 
 GitHub builds at most one listing per repository, and only from an `action.yml` at the repository
 root. The root manifest here is that listing: its `name`, **Contribution policy**, is the title the
-repository appears under, and the four actions keep their own paths underneath it. The listing is an
-index, not a fifth action — it declares no inputs, runs no check, and needs no token.
+repository appears under, and the five actions keep their own paths underneath it. The listing is an
+index, not an action — it declares no inputs, runs no check, and needs no token.
 
 Adopting it by mistake fails loudly, on purpose. `ailuracollective/actions@v2` resolves to the
 index, the single step errors, and the job fails naming `branch-validation`, `pull-request`,
-`triage` and `pull-request-template`. A green run there would have claimed a validation that never
+`triage`, `pull-request-template` and `rust-code-analysis`. A green run there would have claimed a validation that never
 happened.
+
+## Rust code analysis
+
+```yaml
+jobs:
+  rust-code-analysis:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo install rust-code-analysis-cli --locked
+      - uses: ailuracollective/actions/rust-code-analysis@v2
+        with:
+          paths: crates
+```
+
+This action analyses Rust source that is already present in the workspace. Unlike the metadata-only
+actions in this hub, it requires `actions/checkout` before it runs and a `rust-code-analysis-cli`
+binary on `PATH`.
+
+It runs on `pull_request` events. On other events it records a skip, so it does not fail a workflow
+that triggered outside a pull request context.
+
+When it runs, it:
+
+- validates the configured inputs (numeric thresholds, existing paths, required tools);
+- skips the expensive CLI run when no `.rs` files are found under the configured paths;
+- skips when `enable-cache` is `true` (default) and the effective fingerprint is unchanged (Rust sources + inputs + thresholds + CLI version), so repeated commits with no effective changes do not rerun the analysis;
+- fails when the CLI fails or when no JSON metrics are produced (an empty analysis is not reported
+  as a pass);
+- fails when a metric is present but unreadable/non-numeric, when no configured metric is found in any JSON output, or when a threshold is exceeded (metrics absent from a given JSON object are skipped, so outputs with different metric sets are supported);
+- supports custom metric checks via `thresholds` (one per line: `<json-path> <max|min> <number>`, e.g. `.metrics.halstead.bugs max 2`);
+- reports the result as a job summary and, by default, as a sticky PR comment owned by
+  `comment-author`.
+
+### Avoiding unnecessary runs
+
+The cheapest optimisation is to run the job only when Rust-relevant files changed:
+
+```yaml
+on:
+  pull_request:
+    paths:
+      - '**/*.rs'
+      - '**/Cargo.toml'
+      - '**/Cargo.lock'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+```
+
+This avoids the checkout, toolchain, and `rust-code-analysis-cli` setup cost entirely when the pull
+request does not touch Rust code.
 
 ## Versioning
 
 This repository holds several actions, and a git tag versions the **whole repository**, so every
 action in it moves version together. There is no per-action version.
 
-`v2` is the moving major line. It carries the root index and all four directory actions, and every
+`v2` is the moving major line. It carries the root index and all directory actions, and every
 one of them resolves at `@v2` today. A change that breaks a consumer — the move of branch validation
 out of the repository root was one, and the status comment's `pull-requests: write` requirement was
 another — moves the whole repository to a new major rather than shipping under the current one.
@@ -441,7 +498,7 @@ script is added, and a test suite that documents a stale count of itself is a sm
 everybody stops reading. `bash tests/run-checks.sh` prints the real one.
 
 ```
-action.yml                      the index: the one Marketplace listing for the four actions below
+action.yml                      the index: the one Marketplace listing for the directory actions below
 branch-validation/action.yml        branch validation, one check
 branch-validation/branch-name.sh    its entry point, beside its own manifest
 lib/common.sh                  shared module: result recording, event gating, escaping, parsers
