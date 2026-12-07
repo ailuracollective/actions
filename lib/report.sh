@@ -80,25 +80,37 @@ for i in "${!CHECKS[@]}"; do
   rows+="| $(status_icon "$status") | ${LABELS[$i]} | $detail |"$'\n'
 done
 
+table_mode=${PRV_TABLE_MODE:-always}
 summary=""
 summary+="## ${PRV_TITLE:-Validation}"$'\n\n'
-summary+="| | Check | Detail |"$'\n'
-summary+="| --- | --- | --- |"$'\n'
-summary+="$rows"
 
 total=${#CHECKS[@]}
-if [ "$failures" -eq 0 ]; then
-  summary+=$'\n\n'"All $(( total - skipped - errors )) checks passed"
+if [ "$table_mode" = "on-failure" ] && [ "$failures" -eq 0 ]; then
+  summary+="✅ All $(( total - skipped - errors )) checks passed"
   if [ "$skipped" -gt 0 ]; then
-    # Not one meaning any more: a check skips when the event does not apply, when it cannot reach a
-    # verdict, and when the author is on the consumer's `skip-actors` list. Each row says which.
     summary+=" ($skipped skipped, not run for this pull request)"
   else
     summary+="."
   fi
   summary+=$'\n'
 else
-  summary+=$'\n\n'"**$failures of $total checks failed.** Fix every one of them and push once — this action reports all of its findings in a single run, so there is no need to discover them one push at a time."$'\n'
+  summary+="| | Check | Detail |"$'\n'
+  summary+="| --- | --- | --- |"$'\n'
+  summary+="$rows"
+
+  if [ "$failures" -eq 0 ]; then
+    summary+=$'\n\n'"All $(( total - skipped - errors )) checks passed"
+    if [ "$skipped" -gt 0 ]; then
+      # Not one meaning any more: a check skips when the event does not apply, when it cannot reach a
+      # verdict, and when the author is on the consumer's `skip-actors` list. Each row says which.
+      summary+=" ($skipped skipped, not run for this pull request)"
+    else
+      summary+="."
+    fi
+    summary+=$'\n'
+  else
+    summary+=$'\n\n'"**$failures of $total checks failed.** Fix every one of them and push once — this action reports all of its findings in a single run, so there is no need to discover them one push at a time."$'\n'
+  fi
 fi
 
 if [ -n "${PRV_NOTE:-}" ]; then

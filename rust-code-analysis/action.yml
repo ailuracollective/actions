@@ -39,6 +39,10 @@ inputs:
     description: 'Skip analysis when Rust sources and analysis inputs are unchanged (fingerprint cache hit).'
     required: false
     default: 'true'
+  report-table:
+    description: 'When to render the detailed results table: always or on-failure.'
+    required: false
+    default: 'on-failure'
   enable-status-comment:
     description: 'Keep a single comment on the pull request carrying this action''s current status.'
     required: false
@@ -127,6 +131,7 @@ runs:
         PRV_TITLE: 'Rust code analysis'
         PRV_CHECKS: 'rust-code-analysis'
         PRV_LABELS: 'Rust code analysis'
+        PRV_TABLE_MODE: ${{ inputs.report-table }}
       run: bash ${{ github.action_path }}/../lib/report.sh
 
 branding:

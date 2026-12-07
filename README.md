@@ -74,7 +74,8 @@ When it runs, it:
 - fails when a metric is present but unreadable/non-numeric, when no configured metric is found in any JSON output, or when a threshold is exceeded (metrics absent from a given JSON object are skipped, so outputs with different metric sets are supported);
 - supports custom metric checks via `thresholds` (one per line: `<json-path> <max|min> <number>`, e.g. `.metrics.halstead.bugs max 2`);
 - reports the result as a job summary and, by default, as a sticky PR comment owned by
-  `comment-author`.
+  `comment-author`;
+- shows the detailed results table only when checks are unhealthy by default (`report-table: on-failure`), configurable to `always`.
 
 ### Avoiding unnecessary runs
 
