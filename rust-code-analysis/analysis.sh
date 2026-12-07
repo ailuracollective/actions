@@ -18,7 +18,7 @@ mi=${INPUT_MAINTAINABILITY_THRESHOLD:--40}
 
 if ! command -v rust-code-analysis-cli >/dev/null 2>&1; then
   prv_error 'rust-code-analysis-cli is not installed' \
-    'rust-code-analysis-cli could not be found on PATH. Install it with `cargo install rust-code-analysis-cli --locked`.'
+    'rust-code-analysis-cli could not be found on PATH. Install it with cargo install rust-code-analysis-cli --locked.'
   prv_record fail 'rust-code-analysis-cli is not installed.'
   exit 0
 fi
