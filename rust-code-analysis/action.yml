@@ -1,0 +1,87 @@
+name: 'Rust code analysis'
+description: 'Run rust-code-analysis-cli over configured paths, check thresholds, post a sticky PR comment.'
+author: 'ailuracollective'
+
+inputs:
+  paths:
+    description: 'Space- or comma-separated paths to analyse.'
+    required: false
+    default: 'crates'
+  excludes:
+    description: 'Space- or comma-separated glob excludes passed to rust-code-analysis-cli.'
+    required: false
+    default: '**/target/**'
+  cognitive-threshold:
+    description: 'Maximum cognitive complexity per file.'
+    required: false
+    default: '150'
+  cyclomatic-threshold:
+    description: 'Maximum cyclomatic complexity per file.'
+    required: false
+    default: '200'
+  sloc-threshold:
+    description: 'Maximum source lines of code per file.'
+    required: false
+    default: '900'
+  maintainability-threshold:
+    description: 'Minimum maintainability index per file.'
+    required: false
+    default: '-40'
+  output-dir:
+    description: 'Directory where the JSON metrics are written.'
+    required: false
+    default: 'target/rust-code-analysis'
+  enable-status-comment:
+    description: 'Keep a single comment on the pull request carrying this action''s current status.'
+    required: false
+    default: 'true'
+  comment-author:
+    description: 'Login that must own the status comment.'
+    required: false
+    default: 'AiluraKitty'
+  comment-token:
+    description: 'Token the status comment is published with. Defaults to github-token.'
+    required: false
+    default: ''
+  github-token:
+    description: 'Token used for API calls. Defaults to the workflow token.'
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Run code analysis
+      continue-on-error: true
+      shell: bash
+      env:
+        RESULTS_DIR: ${{ runner.temp }}/prv-results
+        INPUT_PATHS: ${{ inputs.paths }}
+        INPUT_EXCLUDES: ${{ inputs.excludes }}
+        INPUT_COGNITIVE_THRESHOLD: ${{ inputs.cognitive-threshold }}
+        INPUT_CYCLOMATIC_THRESHOLD: ${{ inputs.cyclomatic-threshold }}
+        INPUT_SLOC_THRESHOLD: ${{ inputs.sloc-threshold }}
+        INPUT_MAINTAINABILITY_THRESHOLD: ${{ inputs.maintainability-threshold }}
+        INPUT_OUTPUT_DIR: ${{ inputs.output-dir }}
+      run: bash ${{ github.action_path }}/analysis.sh
+
+    - name: Report
+      if: always()
+      shell: bash
+      env:
+        RESULTS_DIR: ${{ runner.temp }}/prv-results
+        GITHUB_EVENT_NAME: ${{ github.event_name }}
+        PRV_ACTION: 'rust-code-analysis'
+        PRV_PUBLISH_COMMENT: ${{ inputs.enable-status-comment }}
+        PRV_COMMENT_AUTHOR: ${{ inputs.comment-author }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        GH_TOKEN: ${{ inputs.comment-token || inputs.github-token }}
+        GH_REPO: ${{ github.repository }}
+        PRV_TITLE: 'Rust code analysis'
+        PRV_CHECKS: 'rust-code-analysis'
+        PRV_LABELS: 'Rust code analysis'
+      run: bash ${{ github.action_path }}/../lib/report.sh
+
+branding:
+  icon: 'bar-chart-2'
+  color: 'blue'
