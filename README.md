@@ -11,6 +11,7 @@ pull request's metadata and its linked issues, and they never check out or run t
 | **Pull request policy** | Linked issue (GitHub `#N` or Linear `TEAMKEY-N`), type label, title shape and length, description structure | `ailuracollective/actions/pull-request@v2` |
 | **Issue triage** | Applies a triage label to newly opened issues | `ailuracollective/actions/triage@v2` |
 | **Pull request template resolver** | Resolves a type's PR template and reports it through outputs, for use in a job of your own | `ailuracollective/actions/pull-request-template@v2` |
+| **Rust code analysis** | Runs rust-code-analysis-cli over configured paths, enforces thresholds, posts a sticky PR comment | `ailuracollective/actions/rust-code-analysis@v2` |
 
 The root `action.yml` is not in that table because it is not an action. It is the index the four are
 listed under, and adopting it by mistake fails on purpose: a consumer who writes
@@ -451,6 +452,8 @@ pull-request/action.yml        PR policy, five checks
 pull-request/<check>.sh        its entry points
 triage/action.yml              issue triage
 triage/auto-label.sh           its entry point
+rust-code-analysis/action.yml   Rust code analysis
+rust-code-analysis/analysis.sh  its entry point
 pull-request-template/action.yml         the standalone resolver
 pull-request-template/resolve.sh         its entry point
 tests/run-checks.sh            the harness; discovers every action
